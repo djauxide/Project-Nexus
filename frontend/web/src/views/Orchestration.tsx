@@ -16,7 +16,7 @@ type TopologyEdge = { id: string; from: string; to: string; label: string };
 
 type BridgeHealth = {
   service: string;
-  mode: 'disabled' | 'simulation';
+  mode: 'disabled' | 'simulation' | 'live';
   status: string;
   connected: boolean;
   hardwareControlEnabled: boolean;
@@ -47,6 +47,8 @@ export function Orchestration() {
   const [capabilities, setCapabilities] = useState<Array<{id:string;available:boolean;source:string}>>([]);
   const [nodes, setNodes] = useState<TopologyNode[]>([]);
   const [edges, setEdges] = useState<TopologyEdge[]>([]);
+  const [runbooks, setRunbooks] = useState<Array<Record<string, any>>>([]);
+  const [packages, setPackages] = useState<Array<Record<string, any>>>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -57,16 +59,18 @@ export function Orchestration() {
       setError('');
       const headers = { Authorization: `Bearer ${token ?? ''}` };
       try {
-        const [h, e, c, t] = await Promise.all([
+        const [h, e, c, t, r, p] = await Promise.all([
           fetch(`${API_BASE}/api/v1/zeus/health`, { headers }),
           fetch(`${API_BASE}/api/v1/zeus/endpoints`, { headers }),
           fetch(`${API_BASE}/api/v1/zeus/capabilities`, { headers }),
           fetch(`${API_BASE}/api/v1/zeus/topology`, { headers }),
+          fetch(`${API_BASE}/api/v1/zeus/runbooks`, { headers }),
+          fetch(`${API_BASE}/api/v1/zeus/application-packages`, { headers }),
         ]);
-        if ([h, e, c, t].some(response => response.status === 401)) {
+        if ([h, e, c, t, r, p].some(response => response.status === 401)) {
           throw new Error('Your session is not authorised for the orchestration API. Sign in again to refresh your session.');
         }
-        if (![h, e, c, t].every(response => response.ok)) {
+        if (![h, e, c, t, r, p].every(response => response.ok)) {
           throw new Error('The NEXUS API did not return a successful response. Check API availability and the configured API URL.');
         }
         const [healthData, endpointData, capabilityData] = await Promise.all([
@@ -75,7 +79,7 @@ export function Orchestration() {
         if (!active) return;
         setHealth(healthData);
         setEndpoints(endpointData.endpoints ?? []);
-        setCapabilities(capabilityData.capabilities ?? []);\n        setNodes(topologyData.nodes ?? []);\n        setEdges(topologyData.edges ?? []);
+        setCapabilities(capabilityData.capabilities ?? []);\n        setNodes(topologyData.nodes ?? []);\n        setEdges(topologyData.edges ?? []);\n        setRunbooks(runbookData.items ?? []);\n        setPackages(packageData.items ?? []);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load orchestration state.');
       } finally {
@@ -171,6 +175,34 @@ export function Orchestration() {
                 </div>
               ))}
             </div>
+          </div>
+        </section>
+
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 14, marginTop: 14 }}>
+          <div style={panel}>
+            <div style={label}>ZeusRunbook state</div>
+            <h2 style={{ margin: '5px 0 12px', fontSize: 17 }}>Production runbooks</h2>
+            {runbooks.length === 0 ? <p style={{ color: '#8297a9', fontSize: 12 }}>No runbooks reported by the configured provider.</p> : runbooks.map((item, index) => (
+              <div key={item.uid ?? item.name ?? index} style={{ padding: '10px 0', borderBottom: '1px solid #263647' }}>
+                <strong style={{ fontSize: 12 }}>{item.name ?? 'Unnamed runbook'}</strong>
+                <div style={{ display: 'flex', gap: 8, marginTop: 5, color: '#8297a9', fontSize: 11 }}>
+                  <span>{item.eventClass ?? 'No event class'}</span>
+                  <span>·</span>
+                  <span style={{ color: item.phase === 'Live' ? '#55d6a6' : '#ffd166' }}>{item.phase ?? 'Unknown'}</span>
+                </div>
+                <div style={{ color: '#8297a9', fontSize: 11, marginTop: 4 }}>{(item.activeNAPs ?? item.placements?.map((placement: any) => placement.name) ?? []).join(', ') || 'No active NAPs'}</div>
+              </div>
+            ))}
+          </div>
+          <div style={panel}>
+            <div style={label}>ZeusApplicationPackage state</div>
+            <h2 style={{ margin: '5px 0 12px', fontSize: 17 }}>Application packages</h2>
+            {packages.length === 0 ? <p style={{ color: '#8297a9', fontSize: 12 }}>No application packages reported by the configured provider.</p> : packages.map((item, index) => (
+              <div key={item.uid ?? item.name ?? index} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '9px 0', borderBottom: '1px solid #263647', fontSize: 12 }}>
+                <span style={{ color: '#b4c4d1' }}>{item.name ?? 'Unnamed package'}</span>
+                <span style={{ color: item.phase === 'Validated' ? '#55d6a6' : '#ffd166' }}>{item.phase ?? 'Unknown'}</span>
+              </div>
+            ))}
           </div>
         </section>
 

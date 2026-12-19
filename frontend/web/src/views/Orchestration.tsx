@@ -73,13 +73,17 @@ export function Orchestration() {
         if (![h, e, c, t, r, p].every(response => response.ok)) {
           throw new Error('The NEXUS API did not return a successful response. Check API availability and the configured API URL.');
         }
-        const [healthData, endpointData, capabilityData] = await Promise.all([
-          h.json(), e.json(), c.json(),
+        const [healthData, endpointData, capabilityData, topologyData, runbookData, packageData] = await Promise.all([
+          h.json(), e.json(), c.json(), t.json(), r.json(), p.json(),
         ]);
         if (!active) return;
         setHealth(healthData);
         setEndpoints(endpointData.endpoints ?? []);
-        setCapabilities(capabilityData.capabilities ?? []);\n        setNodes(topologyData.nodes ?? []);\n        setEdges(topologyData.edges ?? []);\n        setRunbooks(runbookData.items ?? []);\n        setPackages(packageData.items ?? []);
+        setCapabilities(capabilityData.capabilities ?? []);
+        setNodes(topologyData.nodes ?? []);
+        setEdges(topologyData.edges ?? []);
+        setRunbooks(runbookData.items ?? []);
+        setPackages(packageData.items ?? []);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load orchestration state.');
       } finally {

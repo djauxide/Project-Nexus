@@ -19,7 +19,10 @@ export async function authRoutes(fastify: FastifyInstance) {
   }, async (req, reply) => {
     const { username, password } = req.body as { username: string; password: string };
 
-    // Demo mode: accept any role-named user with password nexus2024
+    // Demo credentials are permitted only when explicitly enabled outside production.
+    const demoAuthEnabled =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.NEXUS_DEMO_AUTH_ENABLED === 'true';
     const demoRoles: Record<string, string> = {
       engineer: 'ENGINEER', operator: 'OPERATOR', trainer: 'TRAINER', viewer: 'VIEWER',
     };
@@ -28,7 +31,6 @@ export async function authRoutes(fastify: FastifyInstance) {
     let role = demoRoles[username.toLowerCase()] ?? 'VIEWER';
     let displayName = username;
 
-    // Try DB first
     try {
       const user = await findUserByUsername(username);
       if (user) {
@@ -40,11 +42,14 @@ export async function authRoutes(fastify: FastifyInstance) {
         role = user.role;
         displayName = user.display_name ?? user.username;
         await updateLastLogin(userId);
-      } else if (password !== 'nexus2024') {
+      } else if (!demoAuthEnabled || password !== 'nexus2024') {
         return reply.code(401).send({ error: 'Invalid credentials' });
       }
     } catch {
-      // DB unavailable — fall through to demo mode
+      // Never silently downgrade to demo authentication when the database is unavailable.
+      if (!demoAuthEnabled) {
+        return reply.code(503).send({ error: 'Authentication service unavailable' });
+      }
       if (password !== 'nexus2024') {
         return reply.code(401).send({ error: 'Invalid credentials' });
       }

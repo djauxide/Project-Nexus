@@ -18,10 +18,10 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [auth, setAuth] = useState<AuthState>({
-    role: 'OPERATOR',
-    userId: 'demo-user',
-    token: 'demo-token',
-    isAuthenticated: true, // demo mode: auto-authenticated
+    role: 'VIEWER',
+    userId: '',
+    token: null,
+    isAuthenticated: false,
   });
 
   const login = (role: Role, userId: string, token: string) =>

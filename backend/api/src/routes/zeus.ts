@@ -41,6 +41,28 @@ const SIMULATED_ENDPOINTS = [
   },
 ] as const;
 
+type ZeusBridgeMode = 'disabled' | 'simulation' | 'live';
+
+function bridgeConfig() {
+  const baseUrl = process.env.ZEUS_BRIDGE_URL?.replace(/\/$/, '');
+  const token = process.env.ZEUS_BRIDGE_TOKEN;
+  return baseUrl && token ? { baseUrl, token } : null;
+}
+
+async function readZeusBridge(path: string): Promise<any> {
+  const config = bridgeConfig();
+  if (!config) throw new Error('Zeus read-only bridge is not configured');
+  const response = await fetch(`${config.baseUrl}${path}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) {
+    throw new Error(`Zeus bridge returned HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
 function getMode(): BridgeMode {
   return process.env.NEXUS_ZEUS_MODE === 'simulation' ? 'simulation' : 'disabled';
 }
@@ -48,38 +70,97 @@ function getMode(): BridgeMode {
 export async function zeusRoutes(fastify: FastifyInstance) {
   const protectedRoute = { preHandler: [fastify.authenticate] };
 
-  fastify.get('/api/v1/zeus/health', protectedRoute, async () => {
+  fastify.get('/api/v1/zeus/health', protectedRoute, async (_req, reply) => {
     const mode = getMode();
+    if (mode === 'simulation') {
+      return {
+        service: 'nexus-zeus-adapter',
+        mode,
+        status: 'simulated',
+        connected: false,
+        hardwareControlEnabled: false,
+        message: 'Simulation data only. No Zeus kernel or physical equipment is connected.',
+        checkedAt: new Date().toISOString(),
+      };
+    }
+
+    if (bridgeConfig()) {
+      try {
+        const bridge = await readZeusBridge('/v1/health');
+        return {
+          service: 'nexus-zeus-adapter',
+          mode: 'live',
+          status: 'connected',
+          connected: true,
+          hardwareControlEnabled: false,
+          bridge,
+          message: 'Read-only Zeus state bridge is reachable. Media endpoint discovery remains a separate NMOS integration.',
+          checkedAt: new Date().toISOString(),
+        };
+      } catch (error) {
+        reply.code(503);
+        return {
+          service: 'nexus-zeus-adapter',
+          mode: 'live',
+          status: 'degraded',
+          connected: false,
+          hardwareControlEnabled: false,
+          message: error instanceof Error ? error.message : 'Unable to reach Zeus bridge',
+          checkedAt: new Date().toISOString(),
+        };
+      }
+    }
+
     return {
       service: 'nexus-zeus-adapter',
-      mode,
-      status: mode === 'simulation' ? 'simulated' : 'unconfigured',
+      mode: 'disabled',
+      status: 'unconfigured',
       connected: false,
       hardwareControlEnabled: false,
-      message: mode === 'simulation'
-        ? 'Simulation data only. No Zeus kernel or physical equipment is connected.'
-        : 'Zeus bridge is not configured. No live inventory is being reported.',
+      message: 'Zeus bridge is not configured. No live inventory is being reported.',
       checkedAt: new Date().toISOString(),
     };
   });
 
   fastify.get('/api/v1/zeus/capabilities', protectedRoute, async () => {
     const mode = getMode();
-    if (mode !== 'simulation') {
-      return { mode, simulation: false, capabilities: [] };
+    if (mode === 'simulation') {
+      return {
+        mode,
+        simulation: true,
+        capabilities: [
+          { id: 'inventory.read', available: true, source: 'simulator' },
+          { id: 'topology.read', available: true, source: 'simulator' },
+          { id: 'runbook.read', available: false, source: 'not-connected' },
+          { id: 'route.write', available: false, source: 'safety-gate' },
+          { id: 'hardware.control', available: false, source: 'safety-gate' },
+        ],
+      };
     }
 
-    return {
-      mode,
-      simulation: true,
-      capabilities: [
-        { id: 'inventory.read', available: true, source: 'simulator' },
-        { id: 'topology.read', available: true, source: 'simulator' },
-        { id: 'runbook.read', available: false, source: 'not-connected' },
-        { id: 'route.write', available: false, source: 'safety-gate' },
-        { id: 'hardware.control', available: false, source: 'safety-gate' },
-      ],
-    };
+    if (bridgeConfig()) {
+      try {
+        const bridge = await readZeusBridge('/v1/capabilities');
+        return {
+          mode: 'live',
+          simulation: false,
+          capabilities: [
+            ...(bridge.capabilities ?? []).map((item: { id: string; available: boolean }) => ({
+              id: item.id,
+              available: item.available,
+              source: 'zeus-readonly-bridge',
+            })),
+            { id: 'mediaInventory.read', available: false, source: 'nmos-adapter-not-configured' },
+            { id: 'route.write', available: false, source: 'safety-gate' },
+            { id: 'hardware.control', available: false, source: 'safety-gate' },
+          ],
+        };
+      } catch {
+        return { mode: 'degraded', simulation: false, capabilities: [] };
+      }
+    }
+
+    return { mode: 'disabled', simulation: false, capabilities: [] };
   });
 
   fastify.get('/api/v1/zeus/topology', protectedRoute, async () => {
@@ -131,10 +212,12 @@ export async function zeusRoutes(fastify: FastifyInstance) {
     const mode = getMode();
     if (mode !== 'simulation') {
       return {
-        mode,
+        mode: bridgeConfig() ? 'live' : 'disabled',
         simulation: false,
         endpoints: [],
-        message: 'No live Zeus endpoint provider is configured.',
+        message: bridgeConfig()
+          ? 'ZeusRunbook and NAP state are available through the bridge; media endpoints require the separate NMOS IS-04 adapter.'
+          : 'No live media endpoint provider is configured.',
       };
     }
 
@@ -144,5 +227,27 @@ export async function zeusRoutes(fastify: FastifyInstance) {
       observedAt: new Date().toISOString(),
       endpoints: SIMULATED_ENDPOINTS,
     };
+  });
+
+  fastify.get('/api/v1/zeus/runbooks', protectedRoute, async (_req, reply) => {
+    if (getMode() === 'simulation') return { mode: 'simulation', items: [] };
+    if (!bridgeConfig()) return { mode: 'disabled', items: [] };
+    try {
+      return { mode: 'live', ...(await readZeusBridge('/v1/runbooks')) };
+    } catch (error) {
+      reply.code(503);
+      return { mode: 'degraded', error: error instanceof Error ? error.message : 'Zeus bridge unavailable' };
+    }
+  });
+
+  fastify.get('/api/v1/zeus/application-packages', protectedRoute, async (_req, reply) => {
+    if (getMode() === 'simulation') return { mode: 'simulation', items: [] };
+    if (!bridgeConfig()) return { mode: 'disabled', items: [] };
+    try {
+      return { mode: 'live', ...(await readZeusBridge('/v1/application-packages')) };
+    } catch (error) {
+      reply.code(503);
+      return { mode: 'degraded', error: error instanceof Error ? error.message : 'Zeus bridge unavailable' };
+    }
   });
 }

@@ -1,11 +1,12 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, NavLink } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, NavLink, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Multiviewer } from './views/Multiviewer';
 import { Switcher } from './views/Switcher';
 import { VirtualRack } from './views/VirtualRack';
 import { Orchestration } from './views/Orchestration';
+import { Login } from './views/Login';
 
 const queryClient = new QueryClient();
 
@@ -31,8 +32,14 @@ function Placeholder({ name }: { name: string }) {
   );
 }
 
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated } = useAuth();
+  return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
+}
+
 function Layout() {
-  const { role } = useAuth();
+  const { role, logout } = useAuth();
+  const navigate = useNavigate();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#0a0a0a' }}>
       <div style={{
@@ -57,9 +64,10 @@ function Layout() {
             {item.label}
           </NavLink>
         ))}
-        <div style={{ marginLeft: 'auto', fontSize: '0.7rem', color: '#555', fontFamily: 'monospace' }}>
+        <div style={{ marginLeft: 'auto', fontSize: '0.7rem', color: '#8297a9', fontFamily: 'monospace' }}>
           {role}
         </div>
+        <button onClick={() => { logout(); navigate('/login', { replace: true }); }} style={{ padding: '4px 9px', background: '#171f28', color: '#9bb0c0', border: '1px solid #34495b', borderRadius: 3, fontSize: 11, cursor: 'pointer' }}>SIGN OUT</button>
       </div>
 
       <div style={{ flex: 1, overflow: 'auto' }}>
@@ -86,7 +94,10 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
-          <Layout />
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/*" element={<RequireAuth><Layout /></RequireAuth>} />
+          </Routes>
         </BrowserRouter>
       </AuthProvider>
     </QueryClientProvider>

@@ -129,7 +129,8 @@ export async function zeusRoutes(fastify: FastifyInstance) {
         capabilities: [
           { id: 'inventory.read', available: true, source: 'simulator' },
           { id: 'topology.read', available: true, source: 'simulator' },
-          { id: 'runbook.read', available: false, source: 'not-connected' },
+          { id: 'runbook.read', available: true, source: 'simulator' },
+          { id: 'applicationPackages.read', available: true, source: 'simulator' },
           { id: 'route.write', available: false, source: 'safety-gate' },
           { id: 'hardware.control', available: false, source: 'safety-gate' },
         ],

@@ -11,6 +11,9 @@ type Endpoint = {
   health: string;
 };
 
+type TopologyNode = { id: string; label: string; kind: string; domain: string };
+type TopologyEdge = { id: string; from: string; to: string; label: string };
+
 type BridgeHealth = {
   service: string;
   mode: 'disabled' | 'simulation';
@@ -42,6 +45,8 @@ export function Orchestration() {
   const [health, setHealth] = useState<BridgeHealth | null>(null);
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [capabilities, setCapabilities] = useState<Array<{id:string;available:boolean;source:string}>>([]);
+  const [nodes, setNodes] = useState<TopologyNode[]>([]);
+  const [edges, setEdges] = useState<TopologyEdge[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -52,15 +57,16 @@ export function Orchestration() {
       setError('');
       const headers = { Authorization: `Bearer ${token ?? ''}` };
       try {
-        const [h, e, c] = await Promise.all([
+        const [h, e, c, t] = await Promise.all([
           fetch(`${API_BASE}/api/v1/zeus/health`, { headers }),
           fetch(`${API_BASE}/api/v1/zeus/endpoints`, { headers }),
           fetch(`${API_BASE}/api/v1/zeus/capabilities`, { headers }),
+          fetch(`${API_BASE}/api/v1/zeus/topology`, { headers }),
         ]);
-        if ([h, e, c].some(response => response.status === 401)) {
+        if ([h, e, c, t].some(response => response.status === 401)) {
           throw new Error('Your session is not authorised for the orchestration API. Sign in again to refresh your session.');
         }
-        if (![h, e, c].every(response => response.ok)) {
+        if (![h, e, c, t].every(response => response.ok)) {
           throw new Error('The NEXUS API did not return a successful response. Check API availability and the configured API URL.');
         }
         const [healthData, endpointData, capabilityData] = await Promise.all([
@@ -69,7 +75,7 @@ export function Orchestration() {
         if (!active) return;
         setHealth(healthData);
         setEndpoints(endpointData.endpoints ?? []);
-        setCapabilities(capabilityData.capabilities ?? []);
+        setCapabilities(capabilityData.capabilities ?? []);\n        setNodes(topologyData.nodes ?? []);\n        setEdges(topologyData.edges ?? []);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load orchestration state.');
       } finally {
@@ -126,6 +132,46 @@ export function Orchestration() {
               <div style={{ fontSize: 30, fontWeight: 700, marginTop: 7 }}>{loading ? '—' : value}</div>
             </div>
           ))}
+        </section>
+
+        <section style={{ ...panel, marginTop: 14 }}>
+          <div style={label}>Production dependency model</div>
+          <h2 style={{ margin: '5px 0 6px', fontSize: 17 }}>OB26 signal topology</h2>
+          <p style={{ margin: '0 0 14px', color: '#8297a9', fontSize: 12 }}>Logical relationships for impact analysis. This is a simulated topology, not a verified physical wiring or multicast map.</p>
+          {nodes.length === 0 ? (
+            <p style={{ color: '#8297a9', fontSize: 12 }}>No topology is available from the configured provider.</p>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 10 }}>
+              {[
+                { title: 'Sources', items: nodes.filter(node => node.kind === 'source') },
+                { title: 'Processing', items: nodes.filter(node => node.kind === 'processor') },
+                { title: 'Destinations', items: nodes.filter(node => node.kind === 'destination') },
+              ].map(group => (
+                <div key={group.title} style={{ background: '#0b121a', border: '1px solid #263647', borderRadius: 6, padding: 11 }}>
+                  <div style={label}>{group.title} · {group.items.length}</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 9 }}>
+                    {group.items.map(node => (
+                      <div key={node.id} style={{ border: '1px solid #263647', borderRadius: 4, padding: '7px 8px', fontSize: 11 }}>
+                        <strong>{node.label}</strong>
+                        <div style={{ color: '#8297a9', marginTop: 3 }}>{node.domain} · {node.id}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ marginTop: 14, borderTop: '1px solid #263647', paddingTop: 10 }}>
+            <div style={label}>Dependency edges · {edges.length}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))', gap: 6, marginTop: 8 }}>
+              {edges.map(edge => (
+                <div key={edge.id} style={{ fontSize: 11, color: '#b4c4d1', background: '#0b121a', borderRadius: 4, padding: '7px 8px' }}>
+                  {edge.from} <span style={{ color: '#45c8f5' }}>→</span> {edge.to}
+                  <div style={{ color: '#8297a9', marginTop: 3 }}>{edge.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
         </section>
 
         <section style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(260px,1fr)', gap: 14, marginTop: 14 }}>

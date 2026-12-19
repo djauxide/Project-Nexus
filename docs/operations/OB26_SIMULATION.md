@@ -7,6 +7,8 @@ This is the first NEXUS ONE operator-facing slice for the Zeus bridge. It demons
 ## Configuration
 
 Backend:
+- Set `ZEUS_BRIDGE_URL` to the private HTTPS base URL of the standalone Zeus read-only bridge and `ZEUS_BRIDGE_TOKEN` to its bearer token to enable live read-only Runbook/NAP state.
+- The bridge certificate must validate against the Node.js trust store. For a private CA, provision its CA bundle using `NODE_EXTRA_CA_CERTS`; do not disable TLS verification.
 - Set `NEXUS_ZEUS_MODE=simulation` to enable generated OB26 inventory and topology.
 - Leave it unset or set it to any other value to keep the bridge disabled.
 - The disabled mode intentionally returns empty inventory and topology.
@@ -25,7 +27,7 @@ Frontend:
 
 ## API surface
 
-All endpoints require a valid NEXUS JWT.
+All endpoints require a valid NEXUS JWT. When `ZEUS_BRIDGE_URL` and `ZEUS_BRIDGE_TOKEN` are configured, NEXUS proxies read-only Runbook and ApplicationPackage state from Zeus.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -33,6 +35,8 @@ All endpoints require a valid NEXUS JWT.
 | GET | `/api/v1/zeus/capabilities` | Available and blocked capability declarations |
 | GET | `/api/v1/zeus/endpoints` | Read-only endpoint inventory |
 | GET | `/api/v1/zeus/topology` | Logical production dependency graph |
+| GET | `/api/v1/zeus/runbooks` | Read-only ZeusRunbook state |
+| GET | `/api/v1/zeus/application-packages` | Read-only ZeusApplicationPackage state |
 
 ## OB26 simulation contents
 
@@ -58,6 +62,7 @@ The topology is illustrative. It is not a representation of actual multicast add
 2. The API requires a real JWT from `POST /api/v1/auth/login`. Do not weaken bridge authentication to work around the placeholder token.
 3. No live Zeus northbound server/provider has been implemented yet. The current Zeus repository exposes Kubernetes controller reconciliation, not the NEXUS bridge service.
 4. No physical hardware control, NMOS connection changes or MXL writes are part of this milestone.
+5. Live Zeus integration currently covers Runbook/NAP state only; media endpoint inventory still requires a dedicated NMOS IS-04 provider.
 
 ## Acceptance checks before demonstration
 

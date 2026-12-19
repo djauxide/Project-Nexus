@@ -82,6 +82,51 @@ export async function zeusRoutes(fastify: FastifyInstance) {
     };
   });
 
+  fastify.get('/api/v1/zeus/topology', protectedRoute, async () => {
+    const mode = getMode();
+    if (mode !== 'simulation') {
+      return {
+        mode,
+        simulation: false,
+        nodes: [],
+        edges: [],
+        message: 'No live Zeus topology provider is configured.',
+      };
+    }
+
+    const nodes = [
+      ...SIMULATED_ENDPOINTS.map(endpoint => ({
+        id: endpoint.id,
+        label: endpoint.label,
+        kind: endpoint.direction === 'sender' ? 'source' : 'destination',
+        domain: 'media',
+      })),
+      { id: 'ob26-switcher', label: 'Production Switcher', kind: 'processor', domain: 'video' },
+      { id: 'ob26-audio', label: 'Yamaha CL5 Audio', kind: 'processor', domain: 'audio' },
+      { id: 'ob26-graphics', label: 'Graphics & Keying', kind: 'processor', domain: 'graphics' },
+      { id: 'ob26-multiviewer', label: 'Multiviewer', kind: 'processor', domain: 'monitoring' },
+    ];
+
+    const edges = [
+      ...SIMULATED_ENDPOINTS
+        .filter(endpoint => endpoint.direction === 'sender')
+        .map(endpoint => ({ id: endpoint.id + '-to-switcher', from: endpoint.id, to: 'ob26-switcher', label: 'ST 2110-20' })),
+      { id: 'switcher-to-pgm', from: 'ob26-switcher', to: 'ob26-pgm-monitor', label: 'Programme' },
+      { id: 'switcher-to-clean', from: 'ob26-switcher', to: 'ob26-clean-monitor', label: 'Clean feed' },
+      { id: 'graphics-to-switcher', from: 'ob26-graphics', to: 'ob26-switcher', label: 'Key / Fill' },
+      { id: 'audio-to-switcher', from: 'ob26-audio', to: 'ob26-switcher', label: 'Audio embed' },
+      { id: 'switcher-to-multiviewer', from: 'ob26-switcher', to: 'ob26-multiviewer', label: 'Monitoring' },
+    ];
+
+    return {
+      mode,
+      simulation: true,
+      observedAt: new Date().toISOString(),
+      nodes,
+      edges,
+    };
+  });
+
   fastify.get('/api/v1/zeus/endpoints', protectedRoute, async () => {
     const mode = getMode();
     if (mode !== 'simulation') {

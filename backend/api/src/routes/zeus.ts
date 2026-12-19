@@ -41,8 +41,6 @@ const SIMULATED_ENDPOINTS = [
   },
 ] as const;
 
-type ZeusBridgeMode = 'disabled' | 'simulation' | 'live';
-
 function bridgeConfig() {
   const baseUrl = process.env.ZEUS_BRIDGE_URL?.replace(/\/$/, '');
   const token = process.env.ZEUS_BRIDGE_TOKEN;
@@ -230,7 +228,7 @@ export async function zeusRoutes(fastify: FastifyInstance) {
   });
 
   fastify.get('/api/v1/zeus/runbooks', protectedRoute, async (_req, reply) => {
-    if (getMode() === 'simulation') return { mode: 'simulation', items: [] };
+    if (getMode() === 'simulation') return { mode: 'simulation', simulation: true, count: 1, items: [{ name: 'ob26-sports-production', namespace: 'simulation', eventClass: 'sports', phase: 'Simulated', activeNAPs: ['switcher', 'audio', 'graphics', 'replay'], placements: [{ name: 'switcher', nap: 'ob26-switcher-nap' }, { name: 'audio', nap: 'ob26-audio-nap' }, { name: 'graphics', nap: 'ob26-graphics-nap' }, { name: 'replay', nap: 'ob26-replay-nap' }] }] };
     if (!bridgeConfig()) return { mode: 'disabled', items: [] };
     try {
       return { mode: 'live', ...(await readZeusBridge('/v1/runbooks')) };
@@ -241,7 +239,7 @@ export async function zeusRoutes(fastify: FastifyInstance) {
   });
 
   fastify.get('/api/v1/zeus/application-packages', protectedRoute, async (_req, reply) => {
-    if (getMode() === 'simulation') return { mode: 'simulation', items: [] };
+    if (getMode() === 'simulation') return { mode: 'simulation', simulation: true, count: 4, items: [{ name: 'ob26-switcher-nap', phase: 'Simulated', observedGeneration: 1 }, { name: 'ob26-audio-nap', phase: 'Simulated', observedGeneration: 1 }, { name: 'ob26-graphics-nap', phase: 'Simulated', observedGeneration: 1 }, { name: 'ob26-replay-nap', phase: 'Simulated', observedGeneration: 1 }] };
     if (!bridgeConfig()) return { mode: 'disabled', items: [] };
     try {
       return { mode: 'live', ...(await readZeusBridge('/v1/application-packages')) };

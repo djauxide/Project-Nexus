@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Multiviewer } from './views/Multiviewer';
 import { Switcher } from './views/Switcher';
 import { VirtualRack } from './views/VirtualRack';
+import { Orchestration } from './views/Orchestration';
 
 const queryClient = new QueryClient();
 
@@ -18,6 +19,7 @@ const NAV_ITEMS = [
   { path: '/recorder',    label: 'VAULT' },
   { path: '/nmos',        label: 'CONNECT' },
   { path: '/predeploy',   label: 'PRE-DEPLOY' },
+  { path: '/orchestration', label: 'ORCHESTRATION' },
 ];
 
 function Placeholder({ name }: { name: string }) {
@@ -72,6 +74,7 @@ function Layout() {
           <Route path="/recorder"    element={<Placeholder name="NEXUS VAULT" />} />
           <Route path="/nmos"        element={<Placeholder name="NEXUS CONNECT (NMOS)" />} />
           <Route path="/predeploy"   element={<Placeholder name="PRE-DEPLOY Checklist" />} />
+          <Route path="/orchestration" element={<Orchestration />} />
         </Routes>
       </div>
     </div>

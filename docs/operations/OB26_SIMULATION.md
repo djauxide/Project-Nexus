@@ -12,6 +12,12 @@ Backend:
 - The disabled mode intentionally returns empty inventory and topology.
 - Do not set simulation mode in a production facility environment.
 
+Authentication:
+- The frontend now starts signed out and requires a successful JWT login before protected application routes are available.
+- Demo authentication is disabled by default. It can only be enabled outside production with `NEXUS_DEMO_AUTH_ENABLED=true`.
+- Production never falls back to demo credentials when the database is unavailable; login returns HTTP 503 instead.
+- The current frontend keeps the JWT in application memory. A browser refresh requires signing in again.
+
 Frontend:
 - Set `REACT_APP_API_URL` to the base URL of the NEXUS API when frontend and API are hosted separately.
 - If the frontend and API share an origin, leave it unset.
@@ -56,7 +62,8 @@ The topology is illustrative. It is not a representation of actual multicast add
 ## Acceptance checks before demonstration
 
 - Build the API and frontend in CI.
-- Verify unauthenticated calls return HTTP 401.
+- Verify the sign-in screen obtains a JWT and unauthenticated calls return HTTP 401.
+- Verify demo authentication is rejected in production regardless of `NEXUS_DEMO_AUTH_ENABLED`.
 - Verify authenticated calls in simulation mode return 14 endpoints and a timestamped topology.
 - Verify disabled mode returns empty endpoints and topology.
 - Verify route-write and hardware-control capabilities remain unavailable.

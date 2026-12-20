@@ -129,3 +129,26 @@ def test_local_is04_registration_route_is_not_exposed():
         )
 
     assert response.status_code in (404, 405)
+
+def test_topology_correlates_signal_path_and_surfaces_orphans():
+    for cache in nmos.resource_cache.values():
+        cache.clear()
+    nmos.resource_cache["nodes"]["node-1"] = {"id": "node-1"}
+    nmos.resource_cache["devices"]["device-1"] = {"id": "device-1", "node_id": "node-1"}
+    nmos.resource_cache["sources"]["source-1"] = {"id": "source-1", "device_id": "device-1"}
+    nmos.resource_cache["flows"]["flow-1"] = {"id": "flow-1", "source_id": "source-1"}
+    nmos.resource_cache["senders"]["sender-1"] = {"id": "sender-1", "flow_id": "flow-1"}
+    nmos.resource_cache["receivers"]["receiver-1"] = {
+        "id": "receiver-1",
+        "subscription": {"sender_id": "sender-missing"},
+    }
+
+    with TestClient(app) as client:
+        response = client.get("/nexus/v1/topology")
+
+    assert response.status_code == 200
+    topology = response.json()
+    assert len(topology["edges"]) == 4
+    assert topology["edges"][0]["relation"] == "contains_device"
+    assert topology["edges"][-1]["relation"] == "transmits_flow"
+    assert topology["unresolved_references"][0]["to"]["id"] == "sender-missing"

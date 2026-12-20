@@ -71,7 +71,7 @@ async function bootstrap() {
     credentials: true,
   });
 
-  await fastify.register(fastifyJwt, {
+  await fastify.register(fastifyJwt as any, {
     secret: process.env.JWT_SECRET ?? 'nexus-dev-secret-change-in-production',
     sign: { expiresIn: '8h', issuer: 'nexus-v7' },
     verify: { issuer: 'nexus-v7' },

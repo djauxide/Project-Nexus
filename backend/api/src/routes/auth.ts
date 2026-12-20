@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { Role } from '../types';
 import { findUserByUsername, updateLastLogin, verifyPassword, createSession, invalidateSession } from '../db/queries';
 import { logAudit } from '../db/queries';
 import crypto from 'crypto';
@@ -23,12 +24,12 @@ export async function authRoutes(fastify: FastifyInstance) {
     const demoAuthEnabled =
       process.env.NODE_ENV !== 'production' &&
       process.env.NEXUS_DEMO_AUTH_ENABLED === 'true';
-    const demoRoles: Record<string, string> = {
+    const demoRoles: Record<string, Role> = {
       engineer: 'ENGINEER', operator: 'OPERATOR', trainer: 'TRAINER', viewer: 'VIEWER',
     };
 
     let userId = `demo-${username}`;
-    let role = demoRoles[username.toLowerCase()] ?? 'VIEWER';
+    let role: Role = demoRoles[username.toLowerCase()] ?? 'VIEWER';
     let displayName = username;
 
     try {
@@ -39,7 +40,7 @@ export async function authRoutes(fastify: FastifyInstance) {
           return reply.code(401).send({ error: 'Invalid credentials' });
         }
         userId = user.id;
-        role = user.role;
+        role = (['VIEWER', 'OPERATOR', 'ENGINEER', 'TRAINER'].includes(user.role) ? user.role : 'VIEWER') as Role;
         displayName = user.display_name ?? user.username;
         await updateLastLogin(userId);
       } else if (!demoAuthEnabled || password !== 'nexus2024') {
@@ -73,7 +74,7 @@ export async function authRoutes(fastify: FastifyInstance) {
   fastify.post('/api/v1/auth/refresh', {
     preHandler: [fastify.authenticate],
   }, async (req, reply) => {
-    const user = req.user as { userId: string; role: string; username: string; displayName: string };
+    const user = req.user;
     const token = fastify.jwt.sign({
       userId: user.userId,
       role: user.role,

@@ -42,3 +42,27 @@ def test_is05_connection_mutations_are_not_exposed():
 
     assert stage.status_code in (404, 405)
     assert activate.status_code in (404, 405)
+
+
+def test_is08_mapping_and_registration_mutations_are_not_exposed():
+    with TestClient(app) as client:
+        input_registration = client.post(
+            "/x-nmos/channelmapping/v1.0/inputs",
+            json={"id": "input-1", "label": "Input 1"},
+        )
+        output_registration = client.post(
+            "/x-nmos/channelmapping/v1.0/outputs",
+            json={"id": "output-1", "label": "Output 1"},
+        )
+        activate = client.post(
+            "/x-nmos/channelmapping/v1.0/map/activations",
+            json=[{"output_id": "output-1", "channel_index": 0}],
+        )
+        clear = client.delete(
+            "/x-nmos/channelmapping/v1.0/map/activations/output-1/0"
+        )
+
+    assert input_registration.status_code in (404, 405)
+    assert output_registration.status_code in (404, 405)
+    assert activate.status_code in (404, 405)
+    assert clear.status_code in (404, 405)

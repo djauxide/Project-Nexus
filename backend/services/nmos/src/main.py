@@ -89,16 +89,18 @@ async def _cleanup_loop():
     while True:
         await asyncio.sleep(30)
         now = datetime.utcnow()
-        expired = [
-            rid for rid, resource in nodes_cache.items()
-            if rid in resource_seen["nodes"]
-            and now - resource_seen["nodes"][rid] > timedelta(seconds=60)
-        ]
-        for nid in expired:
-            del nodes_cache[nid]
-            if redis_client:
-                await redis_client.delete(f"is04:nodes:{nid}")
-            logger.info(f"Expired node: {nid}")
+        for resource_type, cache in resource_cache.items():
+            expired = [
+                rid for rid in cache
+                if rid in resource_seen[resource_type]
+                and now - resource_seen[resource_type][rid] > timedelta(seconds=60)
+            ]
+            for rid in expired:
+                del cache[rid]
+                resource_seen[resource_type].pop(rid, None)
+                if resource_type == "nodes" and redis_client:
+                    await redis_client.delete(f"is04:nodes:{rid}")
+                logger.info("Expired IS-04 resource: %s/%s", resource_type, rid)
 
 
 async def _active_poll_loop():
@@ -208,6 +210,54 @@ async def query_senders(offset: int = Query(0, ge=0), limit: int = Query(100, ge
 @app.get("/x-nmos/query/v1.3/receivers")
 async def query_receivers(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
     return _page(list(receivers_cache.values()), offset, limit)
+
+
+
+def _build_topology() -> dict:
+    """Correlate IS-04 identifiers without inventing missing relationships."""
+    relationships = (
+        ("devices", "node_id", "nodes", "contains_device"),
+        ("sources", "device_id", "devices", "owns_source"),
+        ("flows", "source_id", "sources", "carries_source"),
+        ("senders", "flow_id", "flows", "transmits_flow"),
+    )
+    edges = []
+    unresolved = []
+    for source_type, field, target_type, relation in relationships:
+        targets = resource_cache[target_type]
+        for resource_id, resource in resource_cache[source_type].items():
+            target_id = resource.get(field)
+            if not isinstance(target_id, str) or not target_id:
+                continue
+            edge = {
+                "relation": relation,
+                "from": {"type": source_type, "id": resource_id},
+                "to": {"type": target_type, "id": target_id},
+            }
+            (edges if target_id in targets else unresolved).append(edge)
+
+    for receiver_id, receiver in receivers_cache.items():
+        subscription = receiver.get("subscription")
+        sender_id = subscription.get("sender_id") if isinstance(subscription, dict) else None
+        if not isinstance(sender_id, str) or not sender_id:
+            continue
+        edge = {
+            "relation": "connected_to",
+            "from": {"type": "senders", "id": sender_id},
+            "to": {"type": "receivers", "id": receiver_id},
+        }
+        (edges if sender_id in senders_cache else unresolved).append(edge)
+
+    return {
+        "counts": {kind: len(cache) for kind, cache in resource_cache.items()},
+        "edges": edges,
+        "unresolved_references": unresolved,
+    }
+
+
+@app.get("/nexus/v1/topology")
+async def query_topology():
+    return _build_topology()
 
 
 # ── IS-05 Connection Management (disabled) ───────────────────────────────────

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	defaultMECount    = 4  // backend supports 4 M/E banks; frontend exposes ME-1, ME-2, ME-3
+	defaultMECount    = 4 // backend supports 4 M/E banks; frontend exposes ME-1, ME-2, ME-3
 	defaultInputCount = 32
 	cutLatencyTarget  = 16 * time.Millisecond
 )
@@ -70,10 +70,10 @@ type CutRequest struct {
 }
 
 type CutResponse struct {
-	Success       bool    `json:"success"`
-	NewProgram    int     `json:"new_program"`
-	NewPreview    int     `json:"new_preview"`
-	LatencyMicros int64   `json:"latency_micros"`
+	Success       bool  `json:"success"`
+	NewProgram    int   `json:"new_program"`
+	NewPreview    int   `json:"new_preview"`
+	LatencyMicros int64 `json:"latency_micros"`
 }
 
 func NewSwitcherServer() *SwitcherServer {
@@ -168,8 +168,8 @@ func main() {
 	server := NewSwitcherServer()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/cut",    server.handleCut)
-	mux.HandleFunc("/state",  server.handleState)
+	mux.HandleFunc("/cut", server.handleCut)
+	mux.HandleFunc("/state", server.handleState)
 	mux.HandleFunc("/health", server.handleHealth)
 
 	port := os.Getenv("PORT")

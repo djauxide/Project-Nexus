@@ -17,10 +17,14 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, stat
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .is07 import router as is07_router
+from .is08 import router as is08_router
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
 # ── Models ────────────────────────────────────────────────────────────────────
+
 
 class Node(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
@@ -32,6 +36,7 @@ class Node(BaseModel):
     last_seen: datetime = Field(default_factory=datetime.utcnow)
     health: str = "healthy"
 
+
 class Flow(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     label: str
@@ -41,9 +46,11 @@ class Flow(BaseModel):
     format: str
     active: bool = True
 
+
 class ConnectionRequest(BaseModel):
     sender_id: Optional[str] = None
     master_enable: bool = True
+
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
@@ -60,6 +67,7 @@ EXTERNAL_REGISTRIES: List[str] = [
 POLL_INTERVAL = int(os.getenv("NMOS_POLL_INTERVAL", "10"))
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -84,6 +92,7 @@ async def lifespan(app: FastAPI):
     if redis_client:
         await redis_client.aclose()
 
+
 async def _load_cache():
     if not redis_client:
         return
@@ -97,6 +106,7 @@ async def _load_cache():
                 pass
     logger.info(f"Loaded {len(nodes_cache)} nodes from Redis")
 
+
 async def _cleanup_loop():
     while True:
         await asyncio.sleep(30)
@@ -109,6 +119,7 @@ async def _cleanup_loop():
                 await redis_client.delete(f"node:{nid}")
             logger.info(f"Expired node: {nid}")
 
+
 async def _active_poll_loop():
     """Poll external IS-04 registries and merge into local cache."""
     logger.info(f"Active NMOS polling: {EXTERNAL_REGISTRIES}, interval={POLL_INTERVAL}s")
@@ -117,6 +128,7 @@ async def _active_poll_loop():
             for registry_url in EXTERNAL_REGISTRIES:
                 await _poll_registry(client, registry_url)
             await asyncio.sleep(POLL_INTERVAL)
+
 
 async def _poll_registry(client: httpx.AsyncClient, base_url: str):
     base = base_url.rstrip("/")
@@ -174,12 +186,11 @@ async def _poll_registry(client: httpx.AsyncClient, base_url: str):
 app = FastAPI(title="NEXUS NMOS Registry", version="1.4.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-from .is07 import router as is07_router
-from .is08 import router as is08_router
 app.include_router(is07_router)
 app.include_router(is08_router)
 
 # ── IS-04 Node Registry ───────────────────────────────────────────────────────
+
 
 @app.get("/x-nmos/node/v1.3/self")
 async def get_self():
@@ -192,6 +203,7 @@ async def get_self():
             {"href": "/x-nmos/connection/v1.1/", "type": "urn:x-nmos:service:connection"},
         ],
     }
+
 
 @app.post("/x-nmos/node/v1.3/resource", status_code=status.HTTP_201_CREATED)
 async def register_resource(resource_type: str, resource: dict):
@@ -216,12 +228,14 @@ async def register_resource(resource_type: str, resource: dict):
     await _broadcast({"type": f"{resource_type}_added", "data": resource})
     return {"id": rid, "registered": True}
 
+
 @app.get("/x-nmos/query/v1.3/nodes")
 async def query_nodes(label: Optional[str] = None):
     result = list(nodes_cache.values())
     if label:
         result = [n for n in result if label.lower() in n.label.lower()]
     return [n.model_dump() for n in result]
+
 
 @app.get("/x-nmos/query/v1.3/flows")
 async def query_flows(format: Optional[str] = None):
@@ -230,15 +244,18 @@ async def query_flows(format: Optional[str] = None):
         result = [f for f in result if f.format == format]
     return [f.model_dump() for f in result]
 
+
 @app.get("/x-nmos/query/v1.3/senders")
 async def query_senders():
     return list(senders_cache.values())
+
 
 @app.get("/x-nmos/query/v1.3/receivers")
 async def query_receivers():
     return list(receivers_cache.values())
 
 # ── IS-05 Connection Management ───────────────────────────────────────────────
+
 
 @app.post("/x-nmos/connection/v1.1/single/receivers/{receiver_id}")
 async def stage_connection(receiver_id: str, req: ConnectionRequest):
@@ -251,6 +268,7 @@ async def stage_connection(receiver_id: str, req: ConnectionRequest):
     if redis_client:
         await redis_client.set(f"staged:{receiver_id}", json.dumps(staged), ex=300)
     return staged
+
 
 @app.post("/x-nmos/connection/v1.1/single/receivers/{receiver_id}/activate")
 async def activate_connection(receiver_id: str):
@@ -269,6 +287,7 @@ async def activate_connection(receiver_id: str):
     logger.info(f"Activated: {staged.get('sender_id')} -> {receiver_id}")
     return {**staged, "activation_time": activation_time}
 
+
 @app.get("/x-nmos/connection/v1.1/single/receivers/{receiver_id}/active")
 async def get_active_connection(receiver_id: str):
     if not redis_client:
@@ -279,6 +298,7 @@ async def get_active_connection(receiver_id: str):
     return json.loads(data)
 
 # ── WebSocket ─────────────────────────────────────────────────────────────────
+
 
 @app.websocket("/ws/registry")
 async def registry_ws(ws: WebSocket):
@@ -305,6 +325,7 @@ async def registry_ws(ws: WebSocket):
     except WebSocketDisconnect:
         ws_clients.discard(ws)
 
+
 async def _broadcast(message: dict):
     dead = set()
     for ws in ws_clients:
@@ -315,6 +336,7 @@ async def _broadcast(message: dict):
     ws_clients.difference_update(dead)
 
 # ── Health ────────────────────────────────────────────────────────────────────
+
 
 @app.get("/health")
 async def health():

@@ -7,10 +7,10 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     sync::{Arc, RwLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::signal;
-use tracing::{info, warn};
+use tokio::{net::TcpListener, signal};
+use tracing::info;
 use uuid::Uuid;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -125,8 +125,8 @@ async fn connect_flow(
     };
     s.flows.insert(connection_id.clone(), flow);
 
-    counter!("nexus_router.connections.total", 1);
-    gauge!("nexus_router.connections.active", s.crosspoints.len() as f64);
+    counter!("nexus_router.connections.total").increment(1);
+    gauge!("nexus_router.connections.active").set(s.crosspoints.len() as f64);
 
     info!(
         connection_id = %connection_id,
@@ -176,7 +176,7 @@ async fn ptp_sync_task(state: SharedState) {
         // Simulate PTP offset (4-12ns typical)
         s.ptp_offset_ns = 4 + (rand_offset() % 8);
         s.ptp_locked = true;
-        gauge!("nexus_router.ptp.offset_ns", s.ptp_offset_ns as f64);
+        gauge!("nexus_router.ptp.offset_ns").set(s.ptp_offset_ns as f64);
     }
 }
 
@@ -217,8 +217,8 @@ async fn main() -> Result<()> {
 
     info!("ST 2110 Router listening on {}", addr);
 
-    axum::Server::bind(&addr)
-        .serve(app.into_make_service())
+    let listener = TcpListener::bind(addr).await?;
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             signal::ctrl_c().await.ok();
             info!("Router shutting down");

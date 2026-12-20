@@ -33,6 +33,7 @@ flows_cache = resource_cache["flows"]
 senders_cache = resource_cache["senders"]
 receivers_cache = resource_cache["receivers"]
 ws_clients: Set[WebSocket] = set()
+resource_seen: Dict[str, Dict[str, datetime]] = {kind: {} for kind in IS04_RESOURCE_TYPES}
 redis_client: Optional[aioredis.Redis] = None
 
 EXTERNAL_REGISTRIES: List[str] = [
@@ -78,6 +79,7 @@ async def _load_cache():
                 resource = json.loads(data)
                 if isinstance(resource, dict) and resource.get("id"):
                     nodes_cache[resource["id"]] = resource
+                    resource_seen["nodes"][resource["id"]] = datetime.utcnow()
             except Exception:
                 pass
     logger.info(f"Loaded {len(nodes_cache)} nodes from Redis")
@@ -89,8 +91,8 @@ async def _cleanup_loop():
         now = datetime.utcnow()
         expired = [
             rid for rid, resource in nodes_cache.items()
-            if resource.get("_nexus_last_seen")
-            and now - datetime.fromisoformat(resource["_nexus_last_seen"]) > timedelta(seconds=60)
+            if rid in resource_seen["nodes"]
+            and now - resource_seen["nodes"][rid] > timedelta(seconds=60)
         ]
         for nid in expired:
             del nodes_cache[nid]
@@ -127,8 +129,8 @@ async def _poll_registry(client: httpx.AsyncClient, base_url: str):
                 if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                     continue
                 stored = dict(item)
-                stored["_nexus_last_seen"] = datetime.utcnow().isoformat()
                 resource_cache[resource_type][item["id"]] = stored
+                resource_seen[resource_type][item["id"]] = datetime.utcnow()
                 if resource_type == "nodes" and redis_client:
                     await redis_client.set(f"is04:nodes:{item['id']}", json.dumps(stored), ex=120)
                 changed = True
@@ -175,6 +177,37 @@ async def get_self():
 
 def _page(items: List[dict], offset: int, limit: int) -> List[dict]:
     return items[offset:offset + limit]
+
+
+
+@app.get("/x-nmos/query/v1.3/nodes")
+async def query_nodes(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
+    return _page(list(nodes_cache.values()), offset, limit)
+
+
+@app.get("/x-nmos/query/v1.3/devices")
+async def query_devices(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
+    return _page(list(resource_cache["devices"].values()), offset, limit)
+
+
+@app.get("/x-nmos/query/v1.3/sources")
+async def query_sources(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
+    return _page(list(resource_cache["sources"].values()), offset, limit)
+
+
+@app.get("/x-nmos/query/v1.3/flows")
+async def query_flows(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
+    return _page(list(flows_cache.values()), offset, limit)
+
+
+@app.get("/x-nmos/query/v1.3/senders")
+async def query_senders(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
+    return _page(list(senders_cache.values()), offset, limit)
+
+
+@app.get("/x-nmos/query/v1.3/receivers")
+async def query_receivers(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
+    return _page(list(receivers_cache.values()), offset, limit)
 
 
 # ── IS-05 Connection Management (disabled) ───────────────────────────────────

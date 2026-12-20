@@ -9,13 +9,11 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Set
-from uuid import uuid4
 
 import httpx
 import redis.asyncio as aioredis
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
 
 from .is07 import router as is07_router
 from .is08 import router as is08_router
@@ -26,34 +24,14 @@ logger = logging.getLogger(__name__)
 # ── Models ────────────────────────────────────────────────────────────────────
 
 
-class Node(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid4()))
-    label: str
-    description: str = ""
-    hostname: str
-    services: List[Dict] = Field(default_factory=list)
-    interfaces: List[Dict] = Field(default_factory=list)
-    last_seen: datetime = Field(default_factory=datetime.utcnow)
-    health: str = "healthy"
-
-
-class Flow(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid4()))
-    label: str
-    source_id: str
-    node_id: str
-    device_id: str
-    format: str
-    active: bool = True
-
-
-
 # ── State ─────────────────────────────────────────────────────────────────────
 
-nodes_cache: Dict[str, Node] = {}
-flows_cache: Dict[str, Flow] = {}
-senders_cache: Dict[str, dict] = {}
-receivers_cache: Dict[str, dict] = {}
+IS04_RESOURCE_TYPES = ("nodes", "devices", "sources", "flows", "senders", "receivers")
+resource_cache: Dict[str, Dict[str, dict]] = {kind: {} for kind in IS04_RESOURCE_TYPES}
+nodes_cache = resource_cache["nodes"]
+flows_cache = resource_cache["flows"]
+senders_cache = resource_cache["senders"]
+receivers_cache = resource_cache["receivers"]
 ws_clients: Set[WebSocket] = set()
 redis_client: Optional[aioredis.Redis] = None
 
@@ -92,12 +70,14 @@ async def lifespan(app: FastAPI):
 async def _load_cache():
     if not redis_client:
         return
-    keys = await redis_client.keys("node:*")
+    keys = await redis_client.keys("is04:nodes:*")
     for key in keys:
         data = await redis_client.get(key)
         if data:
             try:
-                nodes_cache[json.loads(data)["id"]] = Node.model_validate_json(data)
+                resource = json.loads(data)
+                if isinstance(resource, dict) and resource.get("id"):
+                    nodes_cache[resource["id"]] = resource
             except Exception:
                 pass
     logger.info(f"Loaded {len(nodes_cache)} nodes from Redis")
@@ -107,12 +87,15 @@ async def _cleanup_loop():
     while True:
         await asyncio.sleep(30)
         now = datetime.utcnow()
-        expired = [nid for nid, n in nodes_cache.items()
-                   if now - n.last_seen > timedelta(seconds=60)]
+        expired = [
+            rid for rid, resource in nodes_cache.items()
+            if resource.get("_nexus_last_seen")
+            and now - datetime.fromisoformat(resource["_nexus_last_seen"]) > timedelta(seconds=60)
+        ]
         for nid in expired:
             del nodes_cache[nid]
             if redis_client:
-                await redis_client.delete(f"node:{nid}")
+                await redis_client.delete(f"is04:nodes:{nid}")
             logger.info(f"Expired node: {nid}")
 
 
@@ -127,60 +110,50 @@ async def _active_poll_loop():
 
 
 async def _poll_registry(client: httpx.AsyncClient, base_url: str):
+    """Read and preserve raw IS-04 Query API resources without schema coercion."""
     base = base_url.rstrip("/")
-    endpoints = {
-        "nodes":     f"{base}/x-nmos/query/v1.3/nodes",
-        "flows":     f"{base}/x-nmos/query/v1.3/flows",
-        "senders":   f"{base}/x-nmos/query/v1.3/senders",
-        "receivers": f"{base}/x-nmos/query/v1.3/receivers",
-    }
     changed = False
-    for resource_type, url in endpoints.items():
+    for resource_type in IS04_RESOURCE_TYPES:
+        url = f"{base}/x-nmos/query/v1.3/{resource_type}"
         try:
-            resp = await client.get(url)
-            if resp.status_code != 200:
+            response = await client.get(url)
+            if response.status_code != 200:
                 continue
-            items = resp.json()
+            items = response.json()
             if not isinstance(items, list):
+                logger.warning("Invalid IS-04 response type for %s from %s", resource_type, base)
                 continue
             for item in items:
-                rid = item.get("id")
-                if not rid:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                     continue
-                if resource_type == "nodes":
-                    item["last_seen"] = datetime.utcnow().isoformat()
-                    try:
-                        nodes_cache[rid] = Node.model_validate(item)
-                        if redis_client:
-                            await redis_client.set(f"node:{rid}", json.dumps(item), ex=120)
-                    except Exception:
-                        pass
-                elif resource_type == "flows":
-                    try:
-                        flows_cache[rid] = Flow.model_validate(item)
-                    except Exception:
-                        pass
-                elif resource_type == "senders":
-                    senders_cache[rid] = item
-                elif resource_type == "receivers":
-                    receivers_cache[rid] = item
+                stored = dict(item)
+                stored["_nexus_last_seen"] = datetime.utcnow().isoformat()
+                resource_cache[resource_type][item["id"]] = stored
+                if resource_type == "nodes" and redis_client:
+                    await redis_client.set(f"is04:nodes:{item['id']}", json.dumps(stored), ex=120)
                 changed = True
-        except Exception as e:
-            logger.debug(f"Poll error [{resource_type}] {base_url}: {e}")
-
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            logger.debug("IS-04 poll failed for %s at %s: %s", resource_type, base, exc)
     if changed:
         await _broadcast({
             "type": "registry_sync",
             "registry": base_url,
-            "nodes": len(nodes_cache),
-            "flows": len(flows_cache),
+            "resources": {kind: len(cache) for kind, cache in resource_cache.items()},
             "timestamp": datetime.utcnow().isoformat(),
         })
+
 
 # ── App ───────────────────────────────────────────────────────────────────────
 
 app = FastAPI(title="NEXUS NMOS Registry", version="1.4.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+cors_origins = [origin.strip() for origin in os.getenv("NMOS_CORS_ORIGINS", "").split(",") if origin.strip()]
+if cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_methods=["GET"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
 app.include_router(is07_router)
 app.include_router(is08_router)
@@ -196,59 +169,13 @@ async def get_self():
         "hostname": os.getenv("HOSTNAME", "nmos-registry"),
         "services": [
             {"href": "/x-nmos/query/v1.3/", "type": "urn:x-nmos:service:query"},
-            {"href": "/x-nmos/connection/v1.1/", "type": "urn:x-nmos:service:connection"},
         ],
     }
 
 
-@app.post("/x-nmos/node/v1.3/resource", status_code=status.HTTP_201_CREATED)
-async def register_resource(resource_type: str, resource: dict):
-    rid = resource.setdefault("id", str(uuid4()))
-    if redis_client:
-        await redis_client.set(f"{resource_type}:{rid}", json.dumps(resource), ex=120)
-    if resource_type == "node":
-        resource["last_seen"] = datetime.utcnow().isoformat()
-        try:
-            nodes_cache[rid] = Node.model_validate(resource)
-        except Exception:
-            pass
-    elif resource_type == "flow":
-        try:
-            flows_cache[rid] = Flow.model_validate(resource)
-        except Exception:
-            pass
-    elif resource_type == "sender":
-        senders_cache[rid] = resource
-    elif resource_type == "receiver":
-        receivers_cache[rid] = resource
-    await _broadcast({"type": f"{resource_type}_added", "data": resource})
-    return {"id": rid, "registered": True}
+def _page(items: List[dict], offset: int, limit: int) -> List[dict]:
+    return items[offset:offset + limit]
 
-
-@app.get("/x-nmos/query/v1.3/nodes")
-async def query_nodes(label: Optional[str] = None):
-    result = list(nodes_cache.values())
-    if label:
-        result = [n for n in result if label.lower() in n.label.lower()]
-    return [n.model_dump() for n in result]
-
-
-@app.get("/x-nmos/query/v1.3/flows")
-async def query_flows(format: Optional[str] = None):
-    result = list(flows_cache.values())
-    if format:
-        result = [f for f in result if f.format == format]
-    return [f.model_dump() for f in result]
-
-
-@app.get("/x-nmos/query/v1.3/senders")
-async def query_senders():
-    return list(senders_cache.values())
-
-
-@app.get("/x-nmos/query/v1.3/receivers")
-async def query_receivers():
-    return list(receivers_cache.values())
 
 # ── IS-05 Connection Management (disabled) ───────────────────────────────────
 # Connection staging and activation are intentionally not exposed in this phase.
@@ -276,9 +203,9 @@ async def registry_ws(ws: WebSocket):
             if data.get("action") == "ping":
                 await ws.send_json({"type": "pong"})
             elif data.get("action") == "get_nodes":
-                await ws.send_json({"type": "nodes", "data": [n.model_dump() for n in nodes_cache.values()]})
+                await ws.send_json({"type": "nodes", "data": list(nodes_cache.values())})
             elif data.get("action") == "get_flows":
-                await ws.send_json({"type": "flows", "data": [f.model_dump() for f in flows_cache.values()]})
+                await ws.send_json({"type": "flows", "data": list(flows_cache.values())})
     except WebSocketDisconnect:
         ws_clients.discard(ws)
 
@@ -299,7 +226,10 @@ async def _broadcast(message: dict):
 async def health():
     return {
         "status": "healthy",
+        "resources": {kind: len(cache) for kind, cache in resource_cache.items()},
         "nodes": len(nodes_cache),
+        "devices": len(resource_cache["devices"]),
+        "sources": len(resource_cache["sources"]),
         "flows": len(flows_cache),
         "senders": len(senders_cache),
         "receivers": len(receivers_cache),

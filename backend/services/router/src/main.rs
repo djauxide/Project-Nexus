@@ -1,5 +1,11 @@
 use anyhow::Result;
-use axum::{extract::State, http::StatusCode, response::Json, routing::{get, post}, Router};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::Json,
+    routing::{get, post},
+    Router,
+};
 use metrics::{counter, gauge};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use serde::{Deserialize, Serialize};
@@ -136,7 +142,11 @@ async fn connect_flow(
         "Flow connected"
     );
 
-    Ok(Json(ConnectResponse { connection_id, multicast_group, port }))
+    Ok(Json(ConnectResponse {
+        connection_id,
+        multicast_group,
+        port,
+    }))
 }
 
 async fn disconnect_flow(
@@ -183,7 +193,11 @@ async fn ptp_sync_task(state: SharedState) {
 fn rand_offset() -> i64 {
     // Simple pseudo-random for simulation
     use std::time::{SystemTime, UNIX_EPOCH};
-    (SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos() % 100) as i64
+    (SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos()
+        % 100) as i64
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -205,11 +219,11 @@ async fn main() -> Result<()> {
     tokio::spawn(ptp_sync_task(state.clone()));
 
     let app = Router::new()
-        .route("/health",              get(health))
-        .route("/flows",               get(get_flows))
-        .route("/flows/connect",       post(connect_flow))
+        .route("/health", get(health))
+        .route("/flows", get(get_flows))
+        .route("/flows/connect", post(connect_flow))
         .route("/flows/:id/disconnect", post(disconnect_flow))
-        .route("/stats",               get(get_stats))
+        .route("/stats", get(get_stats))
         .with_state(state);
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8090".to_string());

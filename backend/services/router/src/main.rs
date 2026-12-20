@@ -146,7 +146,7 @@ async fn disconnect_flow(
     let mut s = state.write().unwrap();
     if s.crosspoints.remove(&connection_id).is_some() {
         s.flows.remove(&connection_id);
-        gauge!("nexus_router.connections.active", s.crosspoints.len() as f64);
+        gauge!("nexus_router.connections.active").set(s.crosspoints.len() as f64);
         info!(connection_id = %connection_id, "Flow disconnected");
         StatusCode::NO_CONTENT
     } else {

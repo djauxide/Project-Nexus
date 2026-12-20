@@ -181,7 +181,6 @@ def _page(items: List[dict], offset: int, limit: int) -> List[dict]:
     return items[offset:offset + limit]
 
 
-
 @app.get("/x-nmos/query/v1.3/nodes")
 async def query_nodes(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
     return _page(list(nodes_cache.values()), offset, limit)
@@ -210,7 +209,6 @@ async def query_senders(offset: int = Query(0, ge=0), limit: int = Query(100, ge
 @app.get("/x-nmos/query/v1.3/receivers")
 async def query_receivers(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
     return _page(list(receivers_cache.values()), offset, limit)
-
 
 
 def _build_topology() -> dict:

@@ -12,19 +12,23 @@ router = APIRouter(prefix="/x-nmos/channelmapping/v1.0", tags=["IS-08"])
 
 # ── Models ────────────────────────────────────────────────────────────────────
 
+
 class AudioChannel(BaseModel):
     label: str
     symbol: str  # e.g. "L", "R", "C", "LFE", "Ls", "Rs"
 
+
 class InputChannel(BaseModel):
     channel_index: int
     input_id: str
+
 
 class OutputMap(BaseModel):
     output_id: str
     channel_index: int
     input_id: Optional[str] = None
     input_channel: Optional[int] = None
+
 
 class AudioInput(BaseModel):
     id: str
@@ -33,6 +37,7 @@ class AudioInput(BaseModel):
     channels: List[AudioChannel] = []
     parent: Dict = {}  # {type: "source", id: "..."}
 
+
 class AudioOutput(BaseModel):
     id: str
     label: str
@@ -40,6 +45,7 @@ class AudioOutput(BaseModel):
     channels: List[AudioChannel] = []
     parent: Dict = {}  # {type: "receiver", id: "..."}
     source_id: Optional[str] = None
+
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
@@ -50,9 +56,11 @@ channel_map: Dict[str, Dict[int, Dict]] = {}
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+
 @router.get("/inputs")
 async def list_inputs():
     return list(audio_inputs.values())
+
 
 @router.get("/inputs/{input_id}")
 async def get_input(input_id: str):
@@ -60,14 +68,17 @@ async def get_input(input_id: str):
         raise HTTPException(404, "Input not found")
     return audio_inputs[input_id]
 
+
 @router.post("/inputs")
 async def register_input(inp: AudioInput):
     audio_inputs[inp.id] = inp
     return inp
 
+
 @router.get("/outputs")
 async def list_outputs():
     return list(audio_outputs.values())
+
 
 @router.get("/outputs/{output_id}")
 async def get_output(output_id: str):
@@ -75,11 +86,13 @@ async def get_output(output_id: str):
         raise HTTPException(404, "Output not found")
     return audio_outputs[output_id]
 
+
 @router.post("/outputs")
 async def register_output(out: AudioOutput):
     audio_outputs[out.id] = out
     channel_map.setdefault(out.id, {})
     return out
+
 
 @router.get("/map/activations")
 async def get_map():
@@ -90,6 +103,7 @@ async def get_map():
             str(ch): mapping for ch, mapping in channels.items()
         }
     return result
+
 
 @router.post("/map/activations")
 async def set_map(mappings: List[OutputMap]):
@@ -103,11 +117,13 @@ async def set_map(mappings: List[OutputMap]):
         }
     return {"activated": len(mappings)}
 
+
 @router.delete("/map/activations/{output_id}/{channel_index}")
 async def clear_channel(output_id: str, channel_index: int):
     if output_id in channel_map:
         channel_map[output_id].pop(channel_index, None)
     return {"cleared": True}
+
 
 @router.get("/io")
 async def get_io():

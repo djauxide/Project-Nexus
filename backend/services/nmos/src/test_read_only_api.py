@@ -72,6 +72,7 @@ def test_is08_mapping_and_registration_mutations_are_not_exposed():
     assert activate.status_code in (404, 405)
     assert clear.status_code in (404, 405)
 
+
 @pytest.mark.asyncio
 async def test_poll_preserves_all_is04_resource_types_and_unknown_fields():
     payloads = {
@@ -129,6 +130,7 @@ def test_local_is04_registration_route_is_not_exposed():
         )
 
     assert response.status_code in (404, 405)
+
 
 def test_topology_correlates_signal_path_and_surfaces_orphans():
     for cache in nmos.resource_cache.values():

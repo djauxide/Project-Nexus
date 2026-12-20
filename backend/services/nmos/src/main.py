@@ -47,10 +47,6 @@ class Flow(BaseModel):
     active: bool = True
 
 
-class ConnectionRequest(BaseModel):
-    sender_id: Optional[str] = None
-    master_enable: bool = True
-
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
@@ -254,48 +250,9 @@ async def query_senders():
 async def query_receivers():
     return list(receivers_cache.values())
 
-# ── IS-05 Connection Management ───────────────────────────────────────────────
-
-
-@app.post("/x-nmos/connection/v1.1/single/receivers/{receiver_id}")
-async def stage_connection(receiver_id: str, req: ConnectionRequest):
-    staged = {
-        "receiver_id": receiver_id,
-        "sender_id": req.sender_id,
-        "master_enable": req.master_enable,
-        "activation": {"mode": "activate_immediate"},
-    }
-    if redis_client:
-        await redis_client.set(f"staged:{receiver_id}", json.dumps(staged), ex=300)
-    return staged
-
-
-@app.post("/x-nmos/connection/v1.1/single/receivers/{receiver_id}/activate")
-async def activate_connection(receiver_id: str):
-    staged_data = None
-    if redis_client:
-        staged_data = await redis_client.get(f"staged:{receiver_id}")
-    if not staged_data:
-        raise HTTPException(404, "No staged connection")
-    staged = json.loads(staged_data)
-    activation_time = datetime.utcnow().isoformat()
-    staged["activation"]["activation_time"] = activation_time
-    if redis_client:
-        await redis_client.set(f"active:{receiver_id}", json.dumps(staged))
-        await redis_client.delete(f"staged:{receiver_id}")
-    await _broadcast({"type": "connection_activated", "data": staged})
-    logger.info(f"Activated: {staged.get('sender_id')} -> {receiver_id}")
-    return {**staged, "activation_time": activation_time}
-
-
-@app.get("/x-nmos/connection/v1.1/single/receivers/{receiver_id}/active")
-async def get_active_connection(receiver_id: str):
-    if not redis_client:
-        raise HTTPException(503, "Redis unavailable")
-    data = await redis_client.get(f"active:{receiver_id}")
-    if not data:
-        raise HTTPException(404, "No active connection")
-    return json.loads(data)
+# ── IS-05 Connection Management (disabled) ───────────────────────────────────
+# Connection staging and activation are intentionally not exposed in this phase.
+# NEXUS discovery remains read-only; no IS-05 write path is registered.
 
 # ── WebSocket ─────────────────────────────────────────────────────────────────
 

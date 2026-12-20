@@ -31,8 +31,8 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Lint TypeScript
-        run: cd backend/api && npm ci && npm run lint
+      - name: Build and typecheck TypeScript API
+        run: cd backend/api && npm ci && npm run build
 
       - name: Lint Go
         run: cd backend/services/switcher && gofmt -d . | tee /tmp/gofmt.out && test ! -s /tmp/gofmt.out

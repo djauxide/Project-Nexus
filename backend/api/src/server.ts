@@ -7,6 +7,7 @@ import { WebSocketManager } from './websocket/manager';
 import { StateEngine } from './state/engine';
 import { Role, JwtPayload, WsMessage } from './types';
 import { authRoutes } from './routes/auth';
+import { zeusRoutes } from './routes/zeus';
 import { startSubscriber } from './redis/pubsub';
 import { logSwitcherEvent, upsertCrosspoint, logAudit, upsertAlarm, acknowledgeAlarm as dbAckAlarm } from './db/queries';
 import { v4 as uuid } from 'uuid';
@@ -15,8 +16,24 @@ declare module 'fastify' {
   interface FastifyInstance {
     authenticate: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
-  interface FastifyRequest {
-    user: JwtPayload;
+}
+
+declare module '@fastify/jwt' {
+  interface FastifyJWT {
+    payload: {
+      userId: string;
+      role: Role;
+      username: string;
+      displayName: string;
+    };
+    user: {
+      userId: string;
+      role: Role;
+      username: string;
+      displayName: string;
+      iss: string;
+      exp: number;
+    };
   }
 }
 
@@ -54,7 +71,7 @@ async function bootstrap() {
     credentials: true,
   });
 
-  await fastify.register(fastifyJwt, {
+  await fastify.register(fastifyJwt as any, {
     secret: process.env.JWT_SECRET ?? 'nexus-dev-secret-change-in-production',
     sign: { expiresIn: '8h', issuer: 'nexus-v7' },
     verify: { issuer: 'nexus-v7' },
@@ -73,6 +90,8 @@ async function bootstrap() {
 
   // Register auth routes
   await fastify.register(authRoutes);
+  // Read-only Zeus bridge inventory; write operations remain disabled.
+  await fastify.register(zeusRoutes);
 
   // ── WebSocket control endpoint ────────────────────────────────────────────
 

@@ -1,5 +1,11 @@
 use anyhow::Result;
-use axum::{extract::State, http::StatusCode, response::Json, routing::{get, post}, Router};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::Json,
+    routing::{get, post},
+    Router,
+};
 use metrics::{counter, gauge};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use serde::{Deserialize, Serialize};
@@ -7,10 +13,10 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     sync::{Arc, RwLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::signal;
-use tracing::{info, warn};
+use tokio::{net::TcpListener, signal};
+use tracing::info;
 use uuid::Uuid;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -125,8 +131,8 @@ async fn connect_flow(
     };
     s.flows.insert(connection_id.clone(), flow);
 
-    counter!("nexus_router.connections.total", 1);
-    gauge!("nexus_router.connections.active", s.crosspoints.len() as f64);
+    counter!("nexus_router.connections.total").increment(1);
+    gauge!("nexus_router.connections.active").set(s.crosspoints.len() as f64);
 
     info!(
         connection_id = %connection_id,
@@ -136,7 +142,11 @@ async fn connect_flow(
         "Flow connected"
     );
 
-    Ok(Json(ConnectResponse { connection_id, multicast_group, port }))
+    Ok(Json(ConnectResponse {
+        connection_id,
+        multicast_group,
+        port,
+    }))
 }
 
 async fn disconnect_flow(
@@ -146,7 +156,7 @@ async fn disconnect_flow(
     let mut s = state.write().unwrap();
     if s.crosspoints.remove(&connection_id).is_some() {
         s.flows.remove(&connection_id);
-        gauge!("nexus_router.connections.active", s.crosspoints.len() as f64);
+        gauge!("nexus_router.connections.active").set(s.crosspoints.len() as f64);
         info!(connection_id = %connection_id, "Flow disconnected");
         StatusCode::NO_CONTENT
     } else {
@@ -176,14 +186,18 @@ async fn ptp_sync_task(state: SharedState) {
         // Simulate PTP offset (4-12ns typical)
         s.ptp_offset_ns = 4 + (rand_offset() % 8);
         s.ptp_locked = true;
-        gauge!("nexus_router.ptp.offset_ns", s.ptp_offset_ns as f64);
+        gauge!("nexus_router.ptp.offset_ns").set(s.ptp_offset_ns as f64);
     }
 }
 
 fn rand_offset() -> i64 {
     // Simple pseudo-random for simulation
     use std::time::{SystemTime, UNIX_EPOCH};
-    (SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos() % 100) as i64
+    (SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos()
+        % 100) as i64
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -205,11 +219,11 @@ async fn main() -> Result<()> {
     tokio::spawn(ptp_sync_task(state.clone()));
 
     let app = Router::new()
-        .route("/health",              get(health))
-        .route("/flows",               get(get_flows))
-        .route("/flows/connect",       post(connect_flow))
+        .route("/health", get(health))
+        .route("/flows", get(get_flows))
+        .route("/flows/connect", post(connect_flow))
         .route("/flows/:id/disconnect", post(disconnect_flow))
-        .route("/stats",               get(get_stats))
+        .route("/stats", get(get_stats))
         .with_state(state);
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8090".to_string());
@@ -217,8 +231,8 @@ async fn main() -> Result<()> {
 
     info!("ST 2110 Router listening on {}", addr);
 
-    axum::Server::bind(&addr)
-        .serve(app.into_make_service())
+    let listener = TcpListener::bind(addr).await?;
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             signal::ctrl_c().await.ok();
             info!("Router shutting down");

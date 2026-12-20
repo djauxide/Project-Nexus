@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { Role } from '../types';
 import { findUserByUsername, updateLastLogin, verifyPassword, createSession, invalidateSession } from '../db/queries';
 import { logAudit } from '../db/queries';
 import crypto from 'crypto';
@@ -19,16 +20,18 @@ export async function authRoutes(fastify: FastifyInstance) {
   }, async (req, reply) => {
     const { username, password } = req.body as { username: string; password: string };
 
-    // Demo mode: accept any role-named user with password nexus2024
-    const demoRoles: Record<string, string> = {
+    // Demo credentials are permitted only when explicitly enabled outside production.
+    const demoAuthEnabled =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.NEXUS_DEMO_AUTH_ENABLED === 'true';
+    const demoRoles: Record<string, Role> = {
       engineer: 'ENGINEER', operator: 'OPERATOR', trainer: 'TRAINER', viewer: 'VIEWER',
     };
 
     let userId = `demo-${username}`;
-    let role = demoRoles[username.toLowerCase()] ?? 'VIEWER';
+    let role: Role = demoRoles[username.toLowerCase()] ?? 'VIEWER';
     let displayName = username;
 
-    // Try DB first
     try {
       const user = await findUserByUsername(username);
       if (user) {
@@ -37,14 +40,17 @@ export async function authRoutes(fastify: FastifyInstance) {
           return reply.code(401).send({ error: 'Invalid credentials' });
         }
         userId = user.id;
-        role = user.role;
+        role = (['VIEWER', 'OPERATOR', 'ENGINEER', 'TRAINER'].includes(user.role) ? user.role : 'VIEWER') as Role;
         displayName = user.display_name ?? user.username;
         await updateLastLogin(userId);
-      } else if (password !== 'nexus2024') {
+      } else if (!demoAuthEnabled || password !== 'nexus2024') {
         return reply.code(401).send({ error: 'Invalid credentials' });
       }
     } catch {
-      // DB unavailable — fall through to demo mode
+      // Never silently downgrade to demo authentication when the database is unavailable.
+      if (!demoAuthEnabled) {
+        return reply.code(503).send({ error: 'Authentication service unavailable' });
+      }
       if (password !== 'nexus2024') {
         return reply.code(401).send({ error: 'Invalid credentials' });
       }
@@ -68,7 +74,7 @@ export async function authRoutes(fastify: FastifyInstance) {
   fastify.post('/api/v1/auth/refresh', {
     preHandler: [fastify.authenticate],
   }, async (req, reply) => {
-    const user = req.user as { userId: string; role: string; username: string; displayName: string };
+    const user = req.user;
     const token = fastify.jwt.sign({
       userId: user.userId,
       role: user.role,

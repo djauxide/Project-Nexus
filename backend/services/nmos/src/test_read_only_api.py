@@ -28,3 +28,17 @@ def test_query_resources_are_read_only_get_routes():
             response = client.get(path)
             assert response.status_code == 200
             assert isinstance(response.json(), list)
+
+
+def test_is05_connection_mutations_are_not_exposed():
+    with TestClient(app) as client:
+        stage = client.post(
+            "/x-nmos/connection/v1.1/single/receivers/test-receiver",
+            json={"sender_id": "test-sender", "master_enable": True},
+        )
+        activate = client.post(
+            "/x-nmos/connection/v1.1/single/receivers/test-receiver/activate"
+        )
+
+    assert stage.status_code in (404, 405)
+    assert activate.status_code in (404, 405)
